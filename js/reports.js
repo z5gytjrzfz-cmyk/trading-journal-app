@@ -96,12 +96,8 @@
     const trades = J.filterTrades({ from, to });
     const closed = trades.filter(t => J.calc(t).closed);
     m.answers = m.answers || {}; m.rules = m.rules || {}; m.execution = m.execution || {}; m.emotions = m.emotions || {}; m.reflection = m.reflection || {};
-    // Regeln vorschlagen, wie das Journal sie gesehen hat (nur wenn noch nicht beantwortet)
-    S.ruleTexts.forEach((r, i) => {
-      const n = i + 1;
-      m.rules[n] = m.rules[n] || {};
-      if (!m.rules[n].v && n <= 9 && trades.length) m.rules[n].v = ruleCount(trades, n) ? 'broken' : 'kept';
-    });
+    // Antworten starten leer; was das Journal gesehen hat, steht nur als Hinweis daneben
+    S.ruleTexts.forEach((r, i) => { m.rules[i + 1] = m.rules[i + 1] || {}; });
     const bad = (qs, field) => Object.fromEntries(J.badAnswers(closed, qs, field).map(x => [x.q.id, x]));
     const execBad = bad(S.executionQuestions, 'execution'), emoBad = bad(S.emotionQuestions, 'emotions');
     const statHint = (x, invertWord) => !x ? { text: 'Diese Woche bei keinem Trade beantwortet.', cls: 'muted' }
@@ -151,7 +147,8 @@
     const S = J.store.settings;
     RC.account = RC.account || (S.accounts[1] || S.accounts[0]).id;
     RC.market = RC.market || S.markets[0].id;
-    RC.time = RC.time || J.nowLocal();
+    // jeder Regel-Check beginnt neu: Zeit = jetzt, Fragen unbeantwortet
+    Object.assign(RC, { time: J.nowLocal(), aplus: false, r3: {}, r4: {}, r5: {} });
     const checkBox = h('div');
     let news = [];
 

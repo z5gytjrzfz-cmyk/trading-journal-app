@@ -132,13 +132,11 @@
     if (isNew) {
       const market = params.get('market') || S.markets[0].id;
       const tf = params.get('tf') || 'D';
-      const prev = J.latestAnalysis(market, tf);
       const day = params.get('day');
       a = {
-        id: J.uid('ana'), market, timeframe: tf, date: day ? `${day}T08:00` : J.nowLocal(), bias: prev ? prev.bias : '',
-        levels: prev ? JSON.parse(JSON.stringify(prev.levels || [])) : [],
-        targetNext: prev ? prev.targetNext : '', targetInter: prev ? prev.targetInter : '',
-        elements: {}, images: [], _prefilled: !!prev,
+        // neue Analysen starten immer leer – nichts aus der letzten Analyse wird übernommen
+        id: J.uid('ana'), market, timeframe: tf, date: day ? `${day}T08:00` : J.nowLocal(), bias: '',
+        levels: [], targetNext: '', targetInter: '', qa: {}, elements: {}, images: [],
       };
       a.validUntil = J.addDays(a.date.slice(0, 10), J.tf(tf).validDays);
     } else a = JSON.parse(JSON.stringify(a));
@@ -210,10 +208,13 @@
       };
       drawLevels();
       J.clear(form).append(J.lockable(
-        m._prefilled && isNew ? h('div.note', 'ℹ️ Schwellen, Ziele und Bias wurden aus der letzten Analyse übernommen – bitte aktualisieren. Die bisherige Analyse wandert beim Speichern ins Archiv.') : null,
+        (() => {
+          const before = isNew ? J.latestAnalysis(m.market, m.timeframe) : null;
+          return before ? h('div.note', 'ℹ️ Die bisherige Analyse (', J.link(J.fmtDate(before.date), '#/analyse/' + before.id), ') wandert beim Speichern ins Archiv. Du kannst sie dort jederzeit nachlesen.') : null;
+        })(),
         archivedInfo(),
         J.card('Grunddaten', h('div.grid4',
-          J.field('Markt', J.sel(m, 'market', S.markets.map(x => [x.id, x.name]))),
+          J.field('Markt', J.sel(m, 'market', S.markets.map(x => [x.id, x.name]), () => isNew && draw())),
           J.field('Zeiteinheit', J.sel(m, 'timeframe', S.timeframes.map(x => [x.id, x.name]), () => {
             m.validUntil = J.addDays(m.date.slice(0, 10), J.tf(m.timeframe).validDays); draw();
           })),
@@ -230,7 +231,7 @@
       ), J.saveBar(save, isNew ? null : del));
     };
     async function save() {
-      delete m._prefilled; delete m.expired;
+      delete m.expired;
       await J.api.save('analyses', m);
       J.toast('Analyse gespeichert ✓');
       if (isNew) J.go('#/analyse/' + m.id); else J.render();
