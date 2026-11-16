@@ -70,6 +70,14 @@
   ],
   "timeframes": [
     {
+      "id": "W",
+      "name": "Weekly",
+      "validDays": 56,
+      "questions": [],
+      "guide": "",
+      "elements": []
+    },
+    {
       "id": "D",
       "name": "Daily",
       "validDays": 28,

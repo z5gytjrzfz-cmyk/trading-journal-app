@@ -145,7 +145,8 @@
     // Fragen aus dem Dokument einzeln abfragen (aus den Einstellungen der Zeiteinheit)
     function questionCards(tf, levelsBox) {
       const bias = () => J.field('Bias / Trend', J.seg(m, 'bias', [['bullish', '▲ Bullish', 'y'], ['neutral', '◆ Neutral', 'x'], ['bearish', '▼ Bearish', 'n']]));
-      const relation = () => m.timeframe !== 'D' ? J.field('Zur übergeordneten Zeiteinheit', J.seg(m, 'relation', [['with', 'in Richtung', 'y'], ['against', 'gegen', 'n']])) : null;
+      const isTop = S.timeframes[0] && S.timeframes[0].id === m.timeframe;
+      const relation = () => !isTop ? J.field('Zur übergeordneten Zeiteinheit', J.seg(m, 'relation', [['with', 'in Richtung', 'y'], ['against', 'gegen', 'n']])) : null;
       const targets = () => h('div.grid2',
         J.field('Nächstes Ziel', J.txt(m, 'targetNext', { rows: 5, placeholder: 'Preis / Zone und kurze Beschreibung' })),
         J.field('Warum dieses Ziel?', J.txt(m, 'targetNextNote', { rows: 5, placeholder: 'z.B. Daily-FVG, Equal Highs, POC …' })),
@@ -162,7 +163,7 @@
         return [J.card('Richtung & Ziele', tf.guide ? h('p.guide', '❓ ', tf.guide) : null,
           h('div.grid2', bias(), relation() || h('div')), situation(), targets(),
           J.field('Antwort auf die Leitfrage', J.txt(m, 'guideAnswer', { rows: 6 })),
-          m.timeframe !== 'D' ? J.field('Werden schon theoretische Trades sichtbar?', J.txt(m, 'theoretical', { rows: 5 })) : null),
+          !isTop ? J.field('Werden schon theoretische Trades sichtbar?', J.txt(m, 'theoretical', { rows: 5 })) : null),
         J.card('Schwellen, Zonen & Schwellenbrüche', levelsBox)];
       }
       const blocks = qs.map((q, i) => {
