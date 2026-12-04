@@ -324,3 +324,21 @@ ul.rules-check li { align-items: flex-start; }
 .tq:first-of-type { border-top: 0; }
 .tq-q { display: flex; gap: 10px; align-items: baseline; font-size: 15px; margin: 0; }
 .tq-n { flex: none; width: 24px; height: 24px; border-radius: 99px; background: var(--acc-bg); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
+
+/* Investieren */
+.dep-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+.dep-head h2 { margin: 0; font-size: 17px; } .dep-head h2 a { color: var(--text); display: inline-flex; align-items: center; }
+.sym-row { display: flex; gap: 6px; } .sym-row input { flex: 1; }
+.sym-info { margin: -4px 0 8px; } .picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.tv { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel2); }
+.tv .empty { padding-top: 80px; }
+table.tx td { padding: 4px; vertical-align: middle; } table.tx select { min-width: 105px; } table.tx input[type=date] { min-width: 135px; }
+table.tx td:nth-child(6) { min-width: 160px; }
+tr.tx-sell td:first-child select { color: var(--neg); } tr.tx-div td:first-child select { color: var(--pos); }
+.tx-add { margin-top: 10px; }
+@media (max-width: 760px) {
+  .tv { height: 380px !important; }
+  table.tx, table.tx tbody { display: block; } table.tx thead { display: none; }
+  table.tx tr { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--panel2); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+  table.tx td { padding: 0; } table.tx td:nth-child(6) { grid-column: 1 / -1; min-width: 0; }
+}

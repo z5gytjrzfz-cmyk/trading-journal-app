@@ -6,12 +6,12 @@
   const snap = window.__SNAPSHOT__;
   J.mode = snap ? 'snapshot' : ['localhost', '127.0.0.1'].includes(location.hostname) ? 'server' : 'github';
   J.readOnly = J.mode === 'snapshot';
-  J.store = { settings: null, trades: [], analyses: [], reviews: [] };
+  J.store = { settings: null, trades: [], analyses: [], reviews: [], investments: [] };
   const newsCache = new Map();
   const holidayCache = new Map();
   const gh = () => J.gh;
-  const COLLS = ['trades', 'analyses', 'reviews'];
-  const LABEL = { trades: 'Trade', analyses: 'Analyse', reviews: 'Wochen-Review' };
+  const COLLS = ['trades', 'analyses', 'reviews', 'investments'];
+  const LABEL = { trades: 'Trade', analyses: 'Analyse', reviews: 'Wochen-Review', investments: 'Invest' };
 
   async function req(method, url, body) {
     const res = await fetch(url, {
@@ -59,6 +59,7 @@
       J.store.trades = data.trades || [];
       J.store.analyses = data.analyses || [];
       J.store.reviews = data.reviews || [];
+      J.store.investments = data.investments || []; // nie in der Teilen-Datei enthalten
     },
     async save(coll, obj) {
       if (J.readOnly) throw new Error('Nur-Lesen-Ansicht');

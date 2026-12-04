@@ -9,6 +9,7 @@
     ['#/auswertung', '📈 Auswertung'],
     ['#/review', '📝 Wochen-Review'],
     ['#/regeln', '⚖️ Regeln'],
+    ['#/investieren', '💼 Investieren', 'ro'],
     ['#/teilen', '🔗 Teilen', true],
     ['#/einstellungen', '⚙️ Einstellungen'],
   ];
@@ -16,12 +17,17 @@
   function drawNav(route) {
     const nav = J.clear(document.getElementById('nav'));
     for (const [href, label, hideRO] of NAV) {
-      if (hideRO && (J.readOnly || J.mode === 'github')) continue;
+      if (hideRO === 'ro' ? J.readOnly : hideRO && (J.readOnly || J.mode === 'github')) continue; // 'ro' = nur in der Teilen-Datei ausblenden
       nav.append(h('a', { href, class: route.startsWith(href.slice(1)) ? 'on' : '' }, label));
     }
     nav.append(h('div.navsec', 'Märkte'));
     for (const m of J.store.settings.markets) {
       nav.append(h('a', { href: '#/markt/' + m.id, class: 'sub ' + (route === '/markt/' + m.id ? 'on' : '') }, J.marketDot(m.id), m.name));
+    }
+    if (J.readOnly) return; // Investments sind privat und nicht Teil der Teilen-Datei
+    nav.append(h('div.navsec', 'Depots'));
+    for (const d of J.store.settings.depots || []) {
+      nav.append(h('a', { href: '#/depot/' + d.id, class: 'sub ' + (route === '/depot/' + d.id ? 'on' : '') }, h('span.mdot', { style: { background: d.color } }), d.name));
     }
   }
 
@@ -43,6 +49,9 @@
         case 'auswertung': J.renderReports(main); break;
         case 'review': J.renderReview(main, parts[1]); break;
         case 'regeln': J.renderRules(main); break;
+        case 'investieren': J.renderInvestOverview(main); break;
+        case 'depot': J.renderDepot(main, parts[1]); break;
+        case 'invest': J.renderInvest(main, parts[1], params); break;
         case 'teilen': J.renderShare(main); break;
         case 'einstellungen': await J.renderSettings(main); break;
         default: await J.renderCalendar(main, params);

@@ -5,6 +5,23 @@
   "timezone": "Europe/Berlin",
   "accounts": [],
   "markets": [],
+  "depots": [
+    {
+      "id": "wachstum",
+      "name": "Wachstum / Langzeit",
+      "color": "#16a34a"
+    },
+    {
+      "id": "cashflow",
+      "name": "Cashflow",
+      "color": "#2f6fed"
+    },
+    {
+      "id": "turnaround",
+      "name": "Turnaround",
+      "color": "#d97706"
+    }
+  ],
   "sessions": [
     {
       "name": "Vormittag",
