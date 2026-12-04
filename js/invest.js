@@ -74,9 +74,13 @@
 
   // ---------- Berechnung (Durchschnittskosten) ----------
   J.TX_LABEL = { buy: 'Kauf', sell: 'Verkauf', div: 'Dividende' };
+  // Alle Beträge in EURO: Kauf-/Verkaufskurse trägt der Nutzer in € ein (was er bezahlt hat).
+  // Der aktuelle Kurs wird aus der Chart-Währung (z.B. USD) zum aktuellen Wechselkurs in € umgerechnet.
+  // Zielbereich und Stop beziehen sich auf den Chart (also in Chart-Währung).
   J.investCalc = inv => {
     const q = J.prices.quote(inv.symbol);
     let qty = 0, cost = 0, realized = 0, dividends = 0, invested = 0, fees = 0;
+    const lots = {}; // je Zeile: Stand im Vergleich zu heute
     const tx = (inv.tx || []).filter(t => t.type && (t.price !== '' || t.qty !== '')).slice()
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
     for (const t of tx) {
@@ -86,32 +90,42 @@
       else if (t.type === 'sell') {
         const avg = qty ? cost / qty : 0;
         const sold = Math.min(n, qty);
-        realized += sold * (p - avg) - f; cost -= avg * sold; qty -= sold;
+        const r = sold * (p - avg) - f;
+        lots[t.id] = { realized: r, pct: avg ? (p / avg - 1) * 100 : null };
+        realized += r; cost -= avg * sold; qty -= sold;
       } else if (t.type === 'div') dividends += p - f;
     }
     if (qty < 1e-9) { qty = 0; cost = 0; }
+    const chartCur = (q && q.currency) || inv.currency || 'EUR';
+    const fx = J.prices.fxToEur(chartCur);
+    const chartPrice = q ? q.price : null;
+    const price = chartPrice != null && fx != null ? chartPrice * fx : null; // aktueller Kurs in €
+    for (const t of tx) {
+      if (t.type !== 'buy' || price == null) continue;
+      const p = Number(t.price) || 0, n = Number(t.qty) || 0, f = Number(t.fees) || 0;
+      const now = n * price - (n * p + f);
+      lots[t.id] = { now, pct: n * p + f ? now / (n * p + f) * 100 : null };
+    }
     const avg = qty ? cost / qty : null;
-    const price = q ? q.price : null;
     const value = price != null ? qty * price : null;
     const unreal = value != null ? value - cost : null;
     const unrealPct = unreal != null && cost ? unreal / cost * 100 : null;
     const total = (unreal || 0) + realized + dividends;
     const totalPct = invested ? total / invested * 100 : null;
-    const fx = J.prices.fxToEur(inv.currency || (q && q.currency));
-    const eur = v => (v == null || fx == null ? null : v * fx);
     let target = null;
     const tf = Number(inv.targetFrom) || null, tt = Number(inv.targetTo) || null, stop = Number(inv.stop) || null;
-    if (price != null) {
-      if (stop && price <= stop) target = { cls: 'neg', text: '⚠ Stop erreicht' };
-      else if (tf && tt && price >= tf && price <= tt) target = { cls: 'pos', text: '🎯 im Zielbereich' };
-      else if (tt && price > tt) target = { cls: 'pos', text: '🎯 über Zielbereich' };
-      else if (tf && price < tf) target = { cls: 'neu', text: `noch ${J.num((tf / price - 1) * 100, 1)}% bis Ziel` };
-      else if (!tf && tt && price < tt) target = { cls: 'neu', text: `noch ${J.num((tt / price - 1) * 100, 1)}% bis Ziel` };
+    const cp = chartPrice;
+    if (cp != null) {
+      if (stop && cp <= stop) target = { cls: 'neg', text: '⚠ Stop erreicht' };
+      else if (tf && tt && cp >= tf && cp <= tt) target = { cls: 'pos', text: '🎯 im Zielbereich' };
+      else if (tt && cp > tt) target = { cls: 'pos', text: '🎯 über Zielbereich' };
+      else if (tf && cp < tf) target = { cls: 'neu', text: `noch ${J.num((tf / cp - 1) * 100, 1)}% bis Ziel` };
+      else if (!tf && tt && cp < tt) target = { cls: 'neu', text: `noch ${J.num((tt / cp - 1) * 100, 1)}% bis Ziel` };
     }
     return {
-      q, qty, cost, avg, price, value, unreal, unrealPct, realized, dividends, total, totalPct, invested, fees, fx, target,
-      change: q ? q.change : null, currency: (q && q.currency) || inv.currency || '',
-      eur: { cost: eur(cost), value: eur(value), unreal: eur(unreal), realized: eur(realized), dividends: eur(dividends), total: eur(total), invested: eur(invested) },
+      q, qty, cost, avg, price, value, unreal, unrealPct, realized, dividends, total, totalPct, invested, fees, fx, target, lots,
+      chartPrice, chartCur, change: q ? q.change : null, currency: 'EUR',
+      eur: { cost, value, unreal, realized, dividends, total, invested },
     };
   };
 
@@ -183,7 +197,7 @@
           h('td', J.fmtMoney(c.value, c.currency)),
           h('td', { class: J.signClass(gv) }, J.fmtMoney(gv, c.currency, true)),
           h('td', { class: J.signClass(gvPct) }, J.fmtPct(gvPct)),
-          h('td.small', i.targetFrom || i.targetTo ? `${i.targetFrom || '…'} – ${i.targetTo || '…'} ` : '', c.target ? h('span', { class: c.target.cls }, c.target.text) : ''));
+          h('td.small', i.targetFrom || i.targetTo ? `${i.targetFrom ? J.fmtPrice(i.targetFrom, '') : '…'} – ${i.targetTo ? J.fmtPrice(i.targetTo, '') : '…'} ` : '', c.target ? h('span', { class: c.target.cls }, c.target.text) : ''));
       }))));
   }
 
@@ -259,32 +273,41 @@
     const txBox = h('div');
     const nameIn = J.inp(m, 'name', { placeholder: 'z.B. Apple' });
 
+    const lotCells = new Map(); // tx-id -> Zelle "Stand jetzt"
     const update = () => {
       const c = J.investCalc(m);
-      const cur = c.currency;
-      const eurSub = v => (cur && cur !== 'EUR' && v != null ? '≈ ' + J.fmtMoney(v, 'EUR', true) : '');
+      const ccy = c.chartCur;
+      const inChart = ccy !== 'EUR' && c.chartPrice != null ? `Chart: ${J.fmtPrice(c.chartPrice, ccy)} · 1 ${ccy === 'GBX' ? 'GBP' : ccy} = ${J.num(ccy === 'GBX' ? c.fx * 100 : c.fx, 4)} €` : '';
       J.clear(resultBox).append(h('div.kpis.compact',
-        J.kpi('Aktueller Kurs', J.fmtPrice(c.price, cur), '', c.change == null ? '' : h('span', { class: J.signClass(c.change) }, 'heute ' + J.fmtPct(c.change))),
+        J.kpi('Aktueller Kurs', J.fmtPrice(c.price, 'EUR'), '', [c.change == null ? '' : h('span', { class: J.signClass(c.change) }, 'heute ' + J.fmtPct(c.change)), inChart ? h('div', inChart) : '']),
         J.kpi('Stück', fmtQty(c.qty)),
-        J.kpi('Ø Kaufkurs', J.fmtPrice(c.avg, cur), '', 'inkl. Gebühren'),
-        J.kpi('Eingesetzt', J.fmtMoney(c.cost, cur), '', eurSub(c.eur.cost).replace('+', '')),
-        J.kpi('Aktueller Wert', J.fmtMoney(c.value, cur), '', eurSub(c.eur.value).replace('+', '')),
-        J.kpi('Gewinn/Verlust offen', J.fmtMoney(c.unreal, cur, true), J.signClass(c.unreal), [J.fmtPct(c.unrealPct), ' ', eurSub(c.eur.unreal)]),
-        c.realized || c.dividends ? J.kpi('Realisiert', J.fmtMoney(c.realized, cur, true), J.signClass(c.realized), c.dividends ? `+ Dividenden ${J.fmtMoney(c.dividends, cur)}` : '') : null,
-        J.kpi('Gesamt', J.fmtMoney(c.total, cur, true), J.signClass(c.total), [J.fmtPct(c.totalPct), ' ', eurSub(c.eur.total)]),
-        J.kpi('Zielbereich', m.targetFrom || m.targetTo ? `${m.targetFrom || '…'} – ${m.targetTo || '…'}` : '–', '', c.target ? h('span', { class: c.target.cls }, c.target.text) : ''),
+        J.kpi('Ø Einstieg', J.fmtPrice(c.avg, 'EUR'), '', 'pro Stück inkl. Gebühren'),
+        J.kpi('Eingesetzt', J.fmtMoney(c.cost, 'EUR')),
+        J.kpi('Wert jetzt', J.fmtMoney(c.value, 'EUR')),
+        J.kpi('Gewinn/Verlust jetzt', J.fmtMoney(c.unreal, 'EUR', true), J.signClass(c.unreal), J.fmtPct(c.unrealPct)),
+        c.realized || c.dividends ? J.kpi('Schon realisiert', J.fmtMoney(c.realized, 'EUR', true), J.signClass(c.realized), c.dividends ? `+ Dividenden ${J.fmtMoney(c.dividends, 'EUR')}` : 'aus Verkäufen') : null,
+        c.realized || c.dividends ? J.kpi('Gesamt', J.fmtMoney(c.total, 'EUR', true), J.signClass(c.total), J.fmtPct(c.totalPct)) : null,
+        J.kpi('Zielbereich', m.targetFrom || m.targetTo ? `${m.targetFrom ? J.fmtPrice(m.targetFrom, '') : '…'} – ${m.targetTo ? J.fmtPrice(m.targetTo, '') : '…'} ${CUR[ccy] || ccy}` : '–', '', c.target ? h('span', { class: c.target.cls }, c.target.text) : ''),
       ));
+      for (const [id, cell] of lotCells) {
+        const l = c.lots[id];
+        J.clear(cell);
+        if (!l) { cell.append(h('span.muted', '–')); continue; }
+        if (l.now != null) cell.append(h('span', { class: J.signClass(l.now) }, J.fmtMoney(l.now, 'EUR', true), h('small', ' ' + J.fmtPct(l.pct))));
+        else if (l.realized != null) cell.append(h('span', { class: J.signClass(l.realized) }, J.fmtMoney(l.realized, 'EUR', true), h('small', ' realisiert')));
+      }
     };
     const drawChart = () => J.clear(chartBox).append(J.tvChart(m.symbol));
     const refreshPrice = async force => {
       if (!m.symbol) return update();
       try { await J.prices.load([m.symbol], force); } catch (e) { J.toast(e.message, 'err'); }
       const q = J.prices.quote(m.symbol);
-      if (q) { const changed = m.currency !== q.currency; m.currency = q.currency; showSym(q); if (changed) drawTx(); }
+      if (q) { m.currency = q.currency; showSym(q); }
       update();
     };
     const showSym = q => J.clear(symInfo).append(q
-      ? h('span.pos', `✓ ${q.name} · ${q.exchange} · ${J.fmtPrice(q.price, q.currency)}`)
+      ? h('span', h('span.pos', `✓ ${q.name} · ${q.exchange} · ${J.fmtPrice(q.price, q.currency)}`),
+        q.currency !== 'EUR' ? h('span.muted', ' – Chart nicht in Euro: der Kurs wird für dich in € umgerechnet.') : null)
       : h('span.muted', 'Börsenkürzel aus TradingView, z.B. NASDAQ:AAPL, XETR:SAP, BINANCE:BTCUSDT – oder nur AAPL eingeben und „Suchen“.'));
 
     async function lookup() {
@@ -294,34 +317,64 @@
       try { found = await J.prices.lookup(m.symbol); } catch (e) { J.clear(symInfo).append(h('span.neg', e.message)); return; }
       if (!found.length) { J.clear(symInfo).append(h('span.neg', 'Nichts gefunden. Tipp: In TradingView suchen und das Kürzel mit Börse übernehmen (z.B. XETR:SAP).')); return; }
       const pick = q => {
+        const old = J.prices.quote(m.symbol);
+        if (!m.name || (old && m.name === old.name) || m.name === m.autoName) { m.name = q.name; nameIn.value = q.name; m.autoName = q.name; }
         m.symbol = q.symbol; symIn.value = q.symbol; m.currency = q.currency;
-        if (!m.name) { m.name = q.name; nameIn.value = q.name; }
         showSym(q); drawChart(); drawTx(); update();
       };
       if (found.length === 1) return pick(found[0]);
-      J.clear(symInfo).append(h('div.muted', 'Mehrere Treffer – bitte wählen (am besten die Börse, an der du kaufst):'),
+      found.sort((x, y) => (y.currency === 'EUR') - (x.currency === 'EUR')); // Euro-Kurse zuerst
+      J.clear(symInfo).append(h('div.muted', 'Mehrere Treffer – bitte wählen (Euro-Kurse stehen oben):'),
         h('div.picks', found.map(q => J.btn(`${q.symbol} · ${q.name} · ${J.fmtPrice(q.price, q.currency)}`, () => pick(q), 'small'))));
     }
     const symIn = J.inp(m, 'symbol', { placeholder: 'z.B. NASDAQ:AAPL', autocapitalize: 'characters', autocomplete: 'off',
       onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); lookup(); } } });
 
+    // Stück, Kurs und Betrag hängen zusammen: zwei davon eintragen, das dritte rechnet die App aus
+    const r8 = x => Math.round(x * 1e8) / 1e8, r2 = x => Math.round(x * 100) / 100;
     const drawTx = () => {
       m.tx = m.tx || [];
+      lotCells.clear();
+      const cell = (label, ...kids) => h('td', { 'data-label': label }, kids);
       J.clear(txBox).append(h('div.scroll', h('table.edit.tx',
-        h('thead', h('tr', ['Art', 'Datum', 'Kurs / Betrag', 'Stück', 'Gebühren', 'Notiz', ''].map(x => h('th', x)))),
-        h('tbody', m.tx.map((t, i) => h('tr', { class: 'tx-' + t.type },
-          h('td', J.sel(t, 'type', Object.entries(J.TX_LABEL), () => { drawTx(); update(); })),
-          h('td', J.inp(t, 'date', { type: 'date' }, update)),
-          h('td', J.inp(t, 'price', { type: 'number', step: 'any', min: 0, placeholder: t.type === 'div' ? 'Betrag gesamt' : 'Kurs' }, update)),
-          h('td', t.type === 'div' ? h('span.muted.small', '–') : J.inp(t, 'qty', { type: 'number', step: 'any', min: 0 }, update)),
-          h('td', J.inp(t, 'fees', { type: 'number', step: 'any', min: 0, placeholder: '0' }, update)),
-          h('td', J.inp(t, 'note', { placeholder: 'optional' })),
-          h('td', h('button.x', { type: 'button', title: 'Zeile entfernen', onclick: () => { m.tx.splice(i, 1); drawTx(); update(); } }, '×'))))))),
+        h('thead', h('tr', ['Art', 'Datum', 'Kurs in €', 'Stück', 'Betrag in €', 'Gebühren in €', 'Stand jetzt', 'Notiz', ''].map(x => h('th', x)))),
+        h('tbody', m.tx.map((t, i) => {
+          const isDiv = t.type === 'div';
+          if (t.amount == null || t.amount === '') t.amount = !isDiv && t.price !== '' && t.qty !== '' && t.price != null && t.qty != null ? r2(Number(t.price) * Number(t.qty)) : '';
+          let priceIn, qtyIn, amountIn;
+          const setQty = v => { t.qty = v; qtyIn.value = v; };
+          const setAmount = v => { t.amount = v; amountIn.value = v; };
+          const onPrice = () => {
+            const p = Number(t.price);
+            if (!isDiv && p) {
+              if (t.qty !== '' && t.qty != null) setAmount(r2(p * Number(t.qty)));
+              else if (t.amount !== '' && t.amount != null) setQty(r8(Number(t.amount) / p));
+            }
+            update();
+          };
+          const onQty = () => { if (t.price !== '' && t.qty !== '') setAmount(r2(Number(t.price) * Number(t.qty))); update(); };
+          const onAmount = () => { if (Number(t.price) && t.amount !== '') setQty(r8(Number(t.amount) / Number(t.price))); update(); };
+          priceIn = J.inp(t, 'price', { type: 'number', step: 'any', min: 0, inputmode: 'decimal', placeholder: isDiv ? 'Betrag gesamt' : 'pro Stück' }, onPrice);
+          qtyIn = J.inp(t, 'qty', { type: 'number', step: 'any', min: 0, inputmode: 'decimal', placeholder: 'Anzahl' }, onQty);
+          amountIn = J.inp(t, 'amount', { type: 'number', step: 'any', min: 0, inputmode: 'decimal', placeholder: 'oder Betrag' }, onAmount);
+          const status = h('div.lot');
+          lotCells.set(t.id, status);
+          return h('tr', { class: 'tx-' + t.type },
+            cell('Art', J.sel(t, 'type', Object.entries(J.TX_LABEL), () => { drawTx(); update(); })),
+            cell('Datum', J.inp(t, 'date', { type: 'date' }, update)),
+            cell(isDiv ? 'Dividende in €' : 'Kurs in € (pro Stück)', priceIn),
+            cell('Stück', isDiv ? h('span.muted.small', '–') : qtyIn),
+            cell('Betrag in €', isDiv ? h('span.muted.small', '–') : amountIn),
+            cell('Gebühren in €', J.inp(t, 'fees', { type: 'number', step: 'any', min: 0, inputmode: 'decimal', placeholder: '0' }, update)),
+            cell('Stand jetzt', status),
+            cell('Notiz', J.inp(t, 'note', { placeholder: 'optional' })),
+            h('td.del', h('button.x', { type: 'button', title: 'Zeile entfernen', onclick: () => { m.tx.splice(i, 1); drawTx(); update(); } }, '×')));
+        })))),
       h('div.toolbar.tx-add',
-        J.btn('+ Kauf', () => { m.tx.push(newTx('buy')); drawTx(); }, 'small'),
-        J.btn('+ Verkauf', () => { m.tx.push(newTx('sell')); drawTx(); }, 'small'),
-        J.btn('+ Dividende', () => { m.tx.push(newTx('div')); drawTx(); }, 'small'),
-        h('span.small.muted', 'Kurs und Gebühren in der Währung der Aktie (' + (m.currency || 'siehe Symbol') + ').')));
+        J.btn('+ Kauf', () => { m.tx.push(newTx('buy')); drawTx(); update(); }, 'small'),
+        J.btn('+ Verkauf', () => { m.tx.push(newTx('sell')); drawTx(); update(); }, 'small'),
+        J.btn('+ Dividende', () => { m.tx.push(newTx('div')); drawTx(); update(); }, 'small')),
+      h('p.small.muted', 'Alles in Euro – so wie du es bezahlt hast. Trag Kurs pro Stück und entweder die Stückzahl oder den Betrag ein, das andere rechnet die App aus. „Stand jetzt“ zeigt, wo dieser Kauf zum aktuellen Kurs steht.'));
     };
 
     const form = J.lockable(
@@ -331,13 +384,13 @@
         J.field('Name', nameIn),
         J.field('Status', J.seg(m, 'status', [['open', 'Im Depot', 'y'], ['closed', 'Komplett verkauft', 'x']])),
       ), symInfo, resultBox),
-      J.card('Chart', chartBox),
       J.card('Käufe, Verkäufe & Dividenden', txBox),
+      J.card('Chart', chartBox),
       J.card('Ziel & Plan',
         h('div.grid4',
-          J.field('Zielbereich von', J.inp(m, 'targetFrom', { type: 'number', step: 'any' }, update)),
-          J.field('Zielbereich bis', J.inp(m, 'targetTo', { type: 'number', step: 'any' }, update)),
-          J.field('Stop / Ausstiegsmarke', J.inp(m, 'stop', { type: 'number', step: 'any', placeholder: 'optional' }, update)),
+          J.field('Zielbereich von', J.inp(m, 'targetFrom', { type: 'number', step: 'any', inputmode: 'decimal' }, update), 'Kurs wie im Chart'),
+          J.field('Zielbereich bis', J.inp(m, 'targetTo', { type: 'number', step: 'any', inputmode: 'decimal' }, update), 'Kurs wie im Chart'),
+          J.field('Stop / Ausstiegsmarke', J.inp(m, 'stop', { type: 'number', step: 'any', inputmode: 'decimal', placeholder: 'optional' }, update), 'Kurs wie im Chart'),
           J.field('Anlagehorizont', J.inp(m, 'horizon', { placeholder: 'z.B. 3–5 Jahre' }))),
         h('div.grid2',
           J.field('Warum investiere ich? (These)', J.txt(m, 'thesis')),
